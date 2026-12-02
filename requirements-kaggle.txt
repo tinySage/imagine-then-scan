@@ -8,3 +8,4 @@ wandb
 tqdm
 pytest
 matplotlib
+einops
