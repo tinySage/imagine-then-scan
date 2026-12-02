@@ -1,0 +1,10 @@
+monai[nibabel]>=1.4
+nibabel
+scikit-image
+pandas
+pyarrow
+pyyaml
+wandb
+tqdm
+pytest
+matplotlib
