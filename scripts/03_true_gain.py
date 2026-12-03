@@ -20,7 +20,7 @@ import pandas as pd
 import torch
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
-from src.data.dataset import GliomaDataset, find_cache, load_splits, SUBSETS, SEQS, REGIONS, subset_name
+from src.data.dataset import GliomaDataset, find_cache, load_splits, release_memory, SUBSETS, SEQS, REGIONS, subset_name
 from monai.networks.nets import SegResNet, UNet
 from monai.inferers import sliding_window_inference
 
@@ -92,7 +92,8 @@ for split in splits_to_run:
             pr = np.stack([(packed[si] >> b) & 1 for b in range(3)]).astype(bool)
             rows.append({"subject": sub, "subset": subset_name(s), "n_seq": len(s),
                          **{r: dice(pr[i], truth[i]) for i, r in enumerate(REGIONS)}})
-        print(f"{split} {n+1}/{len(ids)} {sub} | {(time.time()-t0)/60:.1f} min")
+        release_memory()
+        print(f"{split} {n+1}/{len(ids)} {sub} | {(time.time()-t0)/60:.1f} min", flush=True)
 
     d = pd.DataFrame(rows); d.to_csv(f"{a.out}/dice_{split}.csv", index=False)
 

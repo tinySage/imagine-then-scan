@@ -149,3 +149,12 @@ def worker_init_fn(worker_id):
     """Give each DataLoader worker its own random stream."""
     info = torch.utils.data.get_worker_info()
     info.dataset.rng = np.random.default_rng(info.seed % 2**32)
+
+def release_memory():
+    """Return freed memory to the OS. Large numpy volumes otherwise fragment glibc's heap and RAM keeps climbing."""
+    import ctypes, gc
+    gc.collect()
+    try:
+        ctypes.CDLL("libc.so.6").malloc_trim(0)
+    except (OSError, AttributeError):
+        pass

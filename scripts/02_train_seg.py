@@ -18,7 +18,7 @@ import torch
 from torch.utils.data import DataLoader
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
-from src.data.dataset import (GliomaDataset, find_cache, load_splits, worker_init_fn,
+from src.data.dataset import (GliomaDataset, find_cache, load_splits, worker_init_fn, release_memory,
                               SUBSETS, FULL, REGIONS, subset_name)
 from monai.networks.nets import SegResNet, UNet
 from monai.losses import DiceCELoss
@@ -118,6 +118,7 @@ def validate(subsets):
             pred[1] *= pred[0]; pred[2] *= pred[1]          # nesting: ET <= TC <= WT
             scores.append(dice(pred.cpu().numpy(), item["label"].numpy()))
         res[subset_name(sub)] = dict(zip(REGIONS, np.mean(scores, 0).round(4).tolist()))
+        del ds; release_memory()
     net.train()
     return res
 
@@ -152,6 +153,7 @@ for epoch in range(start, a.epochs):
         scaler.scale(loss).backward(); scaler.step(opt); scaler.update()
         losses.append(loss.item())
     sched.step()
+    release_memory()
     rec = {"epoch": epoch, "loss": float(np.mean(losses)), "lr": sched.get_last_lr()[0],
            "epoch_min": round((time.time() - te) / 60, 2), "ram_gb": ram_gb()}
 

@@ -20,7 +20,7 @@ import torch
 from torch.utils.data import Dataset, DataLoader
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
-from src.data.dataset import find_cache, load_splits, load_case, random_crop, pad_to, worker_init_fn, SEQS
+from src.data.dataset import find_cache, load_splits, load_case, random_crop, pad_to, worker_init_fn, release_memory, SEQS
 from monai.networks.nets import AutoencoderKL, PatchDiscriminator
 from monai.losses import PatchAdversarialLoss
 
@@ -106,7 +106,7 @@ if a.resume:
 ae_train = torch.nn.DataParallel(ae) if torch.cuda.device_count() > 1 else ae
 dl = DataLoader(SeqCrops(train_ids, a.per_patient, a.crop, a.seed), batch_size=a.batch, shuffle=True,
                 num_workers=a.workers, worker_init_fn=worker_init_fn, drop_last=True,
-                pin_memory=True, persistent_workers=a.workers > 0)
+                pin_memory=True, persistent_workers=False)
 
 
 def kl(mu, sig):
@@ -143,7 +143,7 @@ def validate():
             rng_ = float(x[m].max() - x[m].min())
             ss.append(ssim3d(x, r, m, rng_))
             mse = float(((x - r)[m] ** 2).mean()); ps.append(10 * np.log10(rng_ ** 2 / max(mse, 1e-10)))
-    ae.train()
+    ae.train(); release_memory()
     return float(np.mean(ss)), float(np.mean(ps))
 
 
@@ -175,6 +175,7 @@ for epoch in range(start, a.epochs):
                 d_loss = 0.5 * (adv(disc(r.detach().contiguous().float())[-1], target_is_real=False, for_discriminator=True)
                                 + adv(disc(x.contiguous())[-1], target_is_real=True, for_discriminator=True))
             scaler_d.scale(d_loss).backward(); scaler_d.step(opt_d); scaler_d.update(); ld.append(d_loss.item())
+    release_memory()
     rec = {"epoch": epoch, "g_loss": float(np.mean(lg)), "d_loss": float(np.mean(ld)) if ld else None,
            "epoch_min": round((time.time() - te) / 60, 2)}
     if (epoch + 1) % a.val_every == 0 or epoch == a.epochs - 1:
