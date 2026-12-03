@@ -69,6 +69,9 @@ def segment(item):
 
 
 key = lambda s: frozenset(s)
+POP = None
+if "label" not in splits_to_run and os.path.exists(f"{a.out}/population_best.csv"):
+    POP = pd.read_csv(f"{a.out}/population_best.csv")
 for split in splits_to_run:
     ids = sp[split][: a.max] if a.max else sp[split]
     mdir = f"{a.out}/masks/{split}"; os.makedirs(mdir, exist_ok=True)
@@ -115,8 +118,17 @@ for split in splits_to_run:
     # ---------------- oracle analysis (E2) ----------------
     best = g.loc[g.groupby(["subject", "S", "purpose"]).delta.idxmax()][["subject", "S", "purpose", "m", "delta"]]
     # population-best next scan for each (S, purpose) = the m with highest mean gain on this split
-    pop = g.groupby(["S", "purpose", "m"]).delta.mean().reset_index()
-    pop = pop.loc[pop.groupby(["S", "purpose"]).delta.idxmax()].rename(columns={"m": "pop_m"})[["S", "purpose", "pop_m"]]
+    # population-best next scan for each (S, purpose) is LEARNED on the label split only and then applied
+    # unchanged to val/test, so its score there is an honest out-of-sample estimate.
+    pop_src = g if split == "label" or POP is None else None
+    if pop_src is not None:
+        pop = pop_src.groupby(["S", "purpose", "m"]).delta.mean().reset_index()
+        pop = pop.loc[pop.groupby(["S", "purpose"]).delta.idxmax()].rename(columns={"m": "pop_m"})[["S", "purpose", "pop_m"]]
+        if split == "label":
+            POP = pop; pop.to_csv(f"{a.out}/population_best.csv", index=False)
+    else:
+        pop = POP
+    pop_note = "learned on label (in-sample)" if split == "label" else "learned on label, tested here (out-of-sample)"
     best = best.merge(pop, on=["S", "purpose"])
 
     def fixed_next(order, S):
@@ -129,7 +141,8 @@ for split in splits_to_run:
     def regret(r, m):
         return r.delta - gi[(r.subject, r.S, r.purpose, m)]
 
-    lines = [f"=== ORACLE ({split}, {len(ids)} patients) ===", "E1: mean Dice by subset (WT / TC / ET)"]
+    lines = [f"=== ORACLE ({split}, {len(ids)} patients) | population-best {pop_note} ===",
+             "E1: mean Dice by subset (WT / TC / ET)"]
     e1 = d.groupby("subset")[REGIONS].mean().sort_values("WT", ascending=False)
     lines += [f"  {s:24s} {r.WT:.3f} / {r.TC:.3f} / {r.ET:.3f}" for s, r in e1.iterrows()]
     lines.append(f"\nE2: % of partial exams where a rule's next scan is worse than the oracle's by >= {EPS} Dice")
