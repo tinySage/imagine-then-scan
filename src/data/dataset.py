@@ -43,8 +43,8 @@ def load_splits(cache):
 
 
 def load_case(cache, subject):
-    d = np.load(f"{cache}/cases/{subject}.npz")
-    return d["image"].astype(np.float32), d["label"].astype(np.uint8)
+    with np.load(f"{cache}/cases/{subject}.npz") as d:          # closes the file handle every read
+        return d["image"].astype(np.float32), d["label"].astype(np.uint8)
 
 
 # ---------------- labels and subsets ----------------

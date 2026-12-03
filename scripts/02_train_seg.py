@@ -84,7 +84,7 @@ if a.resume:
 train_dl = DataLoader(GliomaDataset(cache, train_ids, "train", crop=(a.crop,) * 3, seed=a.seed),
                       batch_size=a.batch, shuffle=True, num_workers=a.workers,
                       worker_init_fn=worker_init_fn, pin_memory=True, drop_last=True,
-                      persistent_workers=a.workers > 0)
+                      persistent_workers=False)          # fresh workers each epoch: no slow memory build-up
 
 wb = None
 if a.wandb:
@@ -122,6 +122,17 @@ def validate(subsets):
     return res
 
 
+def ram_gb():
+    """Memory used by this process and its data-loader workers, in GB (Linux /proc)."""
+    total = 0
+    for pid in [os.getpid()] + [int(x) for x in os.popen(f"pgrep -P {os.getpid()}").read().split()]:
+        try:
+            total += int(open(f"/proc/{pid}/statm").read().split()[1]) * os.sysconf("SC_PAGE_SIZE")
+        except OSError:
+            pass
+    return round(total / 1e9, 2)
+
+
 def save(path, epoch):
     torch.save({"model": (net.module if multi else net).state_dict(), "opt": opt.state_dict(),
                 "sched": sched.state_dict(), "scaler": scaler.state_dict(), "epoch": epoch,
@@ -142,7 +153,7 @@ for epoch in range(start, a.epochs):
         losses.append(loss.item())
     sched.step()
     rec = {"epoch": epoch, "loss": float(np.mean(losses)), "lr": sched.get_last_lr()[0],
-           "epoch_min": round((time.time() - te) / 60, 2)}
+           "epoch_min": round((time.time() - te) / 60, 2), "ram_gb": ram_gb()}
 
     if (epoch + 1) % a.val_every == 0 or epoch == a.epochs - 1:
         v = validate(VAL_SUBSETS)
@@ -156,7 +167,7 @@ for epoch in range(start, a.epochs):
     history.append(rec); save(f"{run}/last.pt", epoch)
     json.dump(history, open(f"{run}/history.json", "w"), indent=1)
     print(f"epoch {epoch+1}/{a.epochs} loss {rec['loss']:.4f} lr {rec['lr']:.2e} "
-          f"{rec['epoch_min']} min | best {best:.4f} | {(time.time()-t0)/3600:.2f} h")
+          f"{rec['epoch_min']} min | RAM {rec['ram_gb']} GB | best {best:.4f} | {(time.time()-t0)/3600:.2f} h", flush=True)
     if wb:
         wb.log({k: v for k, v in rec.items() if k != "val"} |
                {f"val/{s}/{r}": d for s, rr in rec.get("val", {}).items() for r, d in rr.items()})
