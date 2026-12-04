@@ -34,7 +34,8 @@ p.add_argument("--val-every", type=int, default=5)
 p.add_argument("--val-max", type=int, default=0, help="limit validation patients (0 = all)")
 p.add_argument("--workers", type=int, default=4)
 p.add_argument("--max-hours", type=float, default=11.3)
-p.add_argument("--resume", default="")
+p.add_argument("--resume", default="", help="path to last.pt, or 'auto' (this run's last.pt, else one under /kaggle/input)")
+p.add_argument("--chunk", type=int, default=0, help="exit after this many epochs (fresh process = RAM reset); rerun with --resume auto")
 p.add_argument("--out", default="/kaggle/working/runs")
 p.add_argument("--name", default="")
 p.add_argument("--seed", type=int, default=42)
@@ -74,6 +75,11 @@ scaler = torch.amp.GradScaler("cuda", enabled=dev.type == "cuda")
 loss_fn = DiceCELoss(sigmoid=True, smooth_nr=1e-5, smooth_dr=1e-5)
 start, best, history = 0, -1.0, []
 
+if a.resume == "auto":
+    import glob
+    cands = [f"{run}/last.pt"] + sorted(glob.glob(f"/kaggle/input/**/runs/{name}/last.pt", recursive=True))
+    a.resume = next((c for c in cands if os.path.exists(c)), "")
+    print("resume auto ->", a.resume or "nothing found, starting fresh")
 if a.resume:
     ck = torch.load(a.resume, map_location=dev, weights_only=False)
     (net.module if multi else net).load_state_dict(ck["model"])
@@ -143,6 +149,9 @@ def save(path, epoch):
 VAL_SUBSETS = [FULL, (0,), (1,), (2,), (3,)]
 print(f"device {dev} x{max(torch.cuda.device_count(), 1)} | train {len(train_ids)} | val {len(val_ids)} | run {run}")
 net.train()
+done_here = 0
+if start >= a.epochs:
+    print("already finished"); sys.exit(0)
 for epoch in range(start, a.epochs):
     te, losses = time.time(), []
     for batch in train_dl:
@@ -174,6 +183,9 @@ for epoch in range(start, a.epochs):
         wb.log({k: v for k, v in rec.items() if k != "val"} |
                {f"val/{s}/{r}": d for s, rr in rec.get("val", {}).items() for r, d in rr.items()})
 
+    done_here += 1
+    if a.chunk and done_here >= a.chunk and epoch + 1 < a.epochs:
+        print(f"chunk of {a.chunk} epochs done; continue with --resume auto"); sys.exit(0)
     if (time.time() - t0) / 3600 > a.max_hours:
         print(f"time limit: stopping after epoch {epoch+1}. Resume with --resume {run}/last.pt"); break
 
