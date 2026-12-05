@@ -1,0 +1,290 @@
+\documentclass[conference]{IEEEtran}
+\IEEEoverridecommandlockouts
+\usepackage{cite}
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{multirow}
+\usepackage[hidelinks]{hyperref}
+\usepackage{url}
+
+\begin{document}
+
+\title{Which Scan Next? Purpose-Aware, Uncertainty-Guided MRI Sequence Acquisition for 3D Glioblastoma Segmentation}
+
+\author{\IEEEauthorblockN{Muktanan Mohapatra}
+\IEEEauthorblockA{\textit{Department of Computer Science and Engineering}\\
+\textit{Institute of Technical Education and Research (ITER), Siksha `O' Anusandhan}\\
+Bhubaneswar, India\\
+muktamohapatra672@gmail.com}}
+
+\maketitle
+
+\begin{abstract}
+Brain-tumour MRI protocols acquire T1-weighted (T1), contrast-enhanced T1 (T1ce), T2-weighted (T2) and FLAIR sequences in a fixed order, regardless of what the segmentation will be used for. Yet surgical planning depends on the tumour core, radiotherapy on the whole tumour including oedema, and follow-up on the enhancing tumour. We study purpose-aware sequence acquisition for 3D glioblastoma segmentation. A single SegResNet trained with random sequence dropout segments from any of the 15 sequence subsets, which lets us score every acquisition policy on identical segmentations. On a public multi-centre cohort of 363 preoperative glioblastoma patients from 8 hospitals, a purpose-specific order learned on 55 patients raised Dice after two sequences on 54 held-out test patients from 0.758 to 0.898 for the tumour core and from 0.653 to 0.873 for the enhancing tumour, compared with the consensus protocol order (Holm-corrected $p<10^{-17}$). The learned order came within 0.003--0.005 of a per-patient oracle in area under the Dice curve. For about one third of partial exams, the best next sequence for surgery was clearly worse for radiotherapy. Uncertainty from eight test-time passes tracked true Dice without labels (Spearman $\rho=0.86$--$0.92$), and a label-free stopping rule built on it shortened surgical exams by 2.1\,min (95\% CI 1.5--2.7) at unchanged accuracy. Three quarters of radiotherapy exams could omit gadolinium within 0.02 Dice of the full exam. The findings were reproduced with a 3D U-Net.
+\end{abstract}
+
+\begin{IEEEkeywords}
+Glioblastoma, MRI sequence selection, brain tumour segmentation, missing modalities, uncertainty estimation, adaptive acquisition, deep learning.
+\end{IEEEkeywords}
+
+\section{Introduction}
+Glioblastoma is the most common malignant primary brain tumour in adults and is classified as a CNS WHO grade~4 glioma~\cite{louis2021}. Its management rests on MRI, and consensus protocols recommend acquiring T1, FLAIR, T2 and contrast-enhanced T1 (T1ce) in a standard order~\cite{ellingson2015}. Automatic segmentation of the necrotic core, peritumoral oedema and enhancing tumour from these four sequences is now mature, driven by the BraTS benchmarks~\cite{menze2015,bakas2017,baid2021}.
+
+A fixed protocol treats every exam alike, but the segmentation serves different decisions. Surgical planning concerns the tumour core (TC) that will be resected. Radiotherapy target volumes extend to the whole tumour (WT), including oedema that may hide infiltrating cells. Response assessment during follow-up centres on the enhancing tumour (ET)~\cite{wen2010}. Exams are also cut short by motion, patient tolerance and scanner time, and gadolinium is increasingly given only when needed~\cite{gulani2017}. The order in which sequences are acquired therefore decides what a partial exam can deliver.
+
+Prior work has ranked sequence combinations for segmentation~\cite{kronberg2022,huang2025}. Kronberg \textit{et al.}~\cite{kronberg2022} proposed a single improved order, [T1, T2, T1ce, FLAIR], and Huang \textit{et al.}~\cite{huang2025} showed that two sequences (T1ce and FLAIR) can approach full-protocol accuracy. Both give one answer for all patients and all uses. To our knowledge, no study has asked whether the best next sequence depends on the clinical purpose, how close a fixed order comes to the best choice per patient, or whether a network can decide from its own uncertainty, without ground truth, that an exam may stop. This paper makes five contributions:
+\begin{enumerate}
+\item \textbf{Purpose-aware acquisition.} The best next sequence depends on the purpose of segmentation: in about one third of partial exams, the best sequence for surgery is clearly worse for radiotherapy.
+\item \textbf{The cost of clinical orders.} On identical segmentations, the consensus and Kronberg orders defer T1ce and lose 0.14--0.22 Dice on TC and ET after two sequences.
+\item \textbf{A near-optimal population order.} A purpose-specific order learned from 55 patients comes within 0.003--0.005 of a per-patient oracle on held-out patients.
+\item \textbf{Label-free adaptive stopping.} Uncertainty from test-time augmentation and Monte-Carlo dropout predicts segmentation quality, and a stopping rule built on it shortens surgical and follow-up exams by 2--3 minutes without a significant loss in accuracy.
+\item \textbf{Robustness and openness.} The findings are reproduced with a second architecture; code, results and an interactive viewer (Fig.~\ref{fig:viewer}) are public.
+\end{enumerate}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{figs/fig1_viewer.png}
+\caption{Public viewer replaying a held-out test exam (patient JS23, radiotherapy). Adding FLAIR to T1 raises whole-tumour Dice from 0.61 to 0.92 without contrast. Pink particles sample the segmentation; their motion encodes model uncertainty.}
+\label{fig:viewer}
+\end{figure}
+
+\section{Related Work}
+\textbf{Brain tumour segmentation.} Encoder--decoder networks dominate glioma segmentation, from the 3D U-Net~\cite{cicek2016} to SegResNet, which won BraTS 2018 with an autoencoder-regularised residual design~\cite{myronenko2019}. The BraTS benchmarks define the standard regions: whole tumour, tumour core and enhancing tumour~\cite{menze2015,bakas2017,baid2021}.
+
+\textbf{Missing modalities.} HeMIS~\cite{havaei2016} embeds each available modality and fuses them by moments, so any subset can be segmented. Later work learns shared latent spaces~\cite{dorent2019} or region-aware fusion~\cite{ding2021}. These methods aim to segment as well as possible from whatever was acquired. We use the same capability for a different question: which sequence to acquire next.
+
+\textbf{Sequence importance and order.} Kronberg \textit{et al.}~\cite{kronberg2022} segmented all sequence combinations with a BraTS-winning model and proposed [T1, T2, T1ce, FLAIR] over the consensus [T1, FLAIR, T2, T1ce]~\cite{ellingson2015}, concluding that T1ce should come as early as possible. Huang \textit{et al.}~\cite{huang2025} found T1ce\,+\,FLAIR sufficient for high accuracy. Both report population-level answers and do not condition on purpose.
+
+\textbf{Active acquisition.} Learned policies choose what to measure next in undersampled MRI reconstruction, acquiring k-space lines that reduce uncertainty~\cite{zhang2019} or maximise a reconstruction reward~\cite{bakker2020}. We work at the level of whole clinical sequences and judge each choice by the downstream segmentation of a purpose-specific region.
+
+\textbf{Uncertainty in segmentation.} Monte-Carlo dropout~\cite{gal2016} and test-time augmentation~\cite{wang2019} give practical estimates of predictive uncertainty, whose calibration and link to error have been studied for medical images~\cite{mehrtash2020,jungo2019}. We use them as label-free signals to decide when an exam can stop.
+
+\section{Problem Formulation}
+Let $\mathcal{M}=\{\text{T1},\text{T1ce},\text{T2},\text{FLAIR}\}$ and $S\subseteq\mathcal{M}$, $1\le|S|\le3$, the sequences acquired so far. A segmenter $f$ maps any non-empty subset to nested masks $\text{ET}\subseteq\text{TC}\subseteq\text{WT}$. A purpose $p$ selects a region $r(p)$: TC for surgery, WT for radiotherapy, ET for follow-up. With $D_r$ the Dice on region $r$ and $y$ the expert label, the true gain of acquiring $m$ next is
+\begin{equation}
+\Delta_p(x,S,m)=D_{r(p)}\big(f(x_{S\cup\{m\}}),y\big)-D_{r(p)}\big(f(x_S),y\big).
+\end{equation}
+Each sequence costs $c(m)$ scan minutes (T1, T2: 4; T1ce, FLAIR: 5), with an optional penalty $\lambda$ on T1ce for the gadolinium injection.
+
+We compare four kinds of policy. \emph{Fixed orders} acquire sequences in the same order for every patient and purpose. \emph{The purpose order} picks, for each $(S,p)$, the $m$ with the largest mean gain over a separate learning split. \emph{The oracle} picks the $m$ with the largest true gain for each patient; it needs ground truth and is an upper bound. \emph{Adaptive stopping} picks the $m$ with the best predicted gain per minute and stops when that ratio falls below $\tau$.
+
+We test five hypotheses, with a difference counted as meaningful above 0.005 Dice: \textbf{H1}, for $\ge$20\% of partial exams the per-patient best sequence differs meaningfully from the best fixed rule; \textbf{H2}, for $\ge$15\% the best sequence for surgery is clearly worse for radiotherapy; \textbf{H3}, a purpose order learned on other patients beats both clinical orders on held-out patients; \textbf{H4}, for radiotherapy gadolinium can be omitted in a measurable share of exams with a Dice loss $\le$0.02; \textbf{H5}, some added sequences systematically lower Dice.
+
+\section{Methods}
+\subsection{Subset-Robust Segmenter}
+We use a 3D SegResNet~\cite{myronenko2019} implemented in MONAI~\cite{cardoso2022} (initial width 16, encoder blocks (1,\,2,\,2,\,4), dropout 0.2). The input has eight channels: the four sequences, zero-filled when missing, and four binary availability flags. Three sigmoid outputs predict WT, TC and ET, and nesting is enforced after thresholding at 0.5. Each training sample keeps a random non-empty subset of sequences, drawn uniformly from all 15, so one network segments from any subset and differences between policies come from the acquisition choice alone.
+
+\subsection{Exhaustive Subset Evaluation}
+Every patient in the learning, validation and test splits is segmented under all 15 subsets with sliding-window inference ($128^3$ windows, 25\% overlap). Any policy is then evaluated exactly by reading the Dice of the subsets it would acquire, and the per-patient oracle is available for every partial exam.
+
+\subsection{Purpose Order}
+For every $(S,p)$, the purpose order acquires the sequence with the largest mean true gain over the 55 patients of the learning split. The table is fixed and applied unchanged to validation and test patients.
+
+\subsection{Label-Free Uncertainty}
+For each subset the segmenter runs eight times, with test-time flips over the eight combinations of the three spatial axes~\cite{wang2019} and Monte-Carlo dropout active~\cite{gal2016}. From the mean probability map $\bar p$ and the per-pass masks we derive, per region: \emph{agreement}, the mean Dice between each pass and the consensus mask; \emph{soft Dice}, $2\sum\bar p\cdot\text{mask}/(\sum\bar p+\sum\text{mask})$; predictive entropy and mutual information over the tumour neighbourhood; the uncertain fraction ($0.2<\bar p<0.8$ per predicted voxel); and predicted volume.
+
+\subsection{Adaptive Stopping}
+A gradient-boosted regressor~\cite{pedregosa2011}, trained on the learning split only, predicts the gain $\Delta$ of each missing sequence from these features plus one-hot codes for the acquired set, candidate and purpose. The policy acquires the sequence with the largest predicted gain per minute and stops below $\tau$. A simpler \emph{confidence} rule follows the purpose order and stops once the soft-Dice estimate reaches $q$. Both thresholds are chosen on validation as the cheapest setting with mean Dice loss $\le$0.02 against the full exam and applied unchanged to test.
+
+\section{Experimental Setup}
+\subsection{Data}
+We use OpenNeuro dataset ds007045~\cite{openneuro}: 363 preoperative glioblastoma patients from eight hospitals with T1, T1ce, T2, FLAIR and expert labels of necrotic core, oedema and enhancing tumour, skull-stripped, bias-corrected and registered to MNI152 space~\cite{fonov2011} at 1\,mm. Volumes are cropped to the brain, z-scored per sequence within the brain mask and clipped at $\pm20$. Patients are split, stratified by hospital and tumour-volume tertile, into 217 for training, 55 for learning orders and gain models, 37 for validation and 54 for testing. The test split is locked in code and was evaluated once.
+
+\subsection{Training}
+The SegResNet is trained for 300 epochs on random $128^3$ crops (two thirds centred on tumour) with flips and intensity augmentation, a Dice plus binary cross-entropy loss, AdamW (learning rate $10^{-4}$, weight decay $10^{-5}$) with cosine decay, batch size 2 and mixed precision on two NVIDIA T4 GPUs. The checkpoint with the best four-sequence validation Dice (epoch 269, mean 0.895) is kept. For robustness, a residual 3D U-Net~\cite{cicek2016} (channels 16--256, dropout 0.2) is trained identically (best validation Dice 0.825).
+
+\subsection{Evaluation}
+Every policy is run from each of the four possible first sequences for each purpose, giving 216 test exams per purpose. We report Dice of the purpose region after $k=1,\dots,4$ sequences and the area under that curve (AUC, the mean of the four). Stopping rules are judged by mean minutes, mean Dice loss against the full exam and the share of exams without contrast. Policies are compared with paired Wilcoxon signed-rank tests with Holm correction~\cite{holm1979} and 95\% bootstrap confidence intervals from 2{,}000 patient resamples.
+
+\section{Results}
+\subsection{What Each Sequence Contributes}
+T1ce carries the tumour core and enhancing tumour, and FLAIR the whole tumour (Table~\ref{tab:subsets}). Without T1ce, TC Dice stays near 0.69 and ET near 0.56 even with T2 and FLAIR.
+
+\begin{table}[t]
+\caption{Mean Dice by Available Sequences (Validation, 37 Patients)}
+\label{tab:subsets}
+\centering
+\begin{tabular}{lccc}
+\toprule
+Sequences & WT & TC & ET\\
+\midrule
+All four & 0.891 & 0.911 & 0.882\\
+T1ce + FLAIR & 0.876 & 0.901 & 0.871\\
+T2 + FLAIR & 0.876 & 0.687 & 0.558\\
+FLAIR & 0.855 & 0.638 & 0.499\\
+T1ce & 0.754 & 0.848 & 0.817\\
+T1 & 0.733 & 0.585 & 0.462\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Purpose Order Versus Clinical Orders}
+The learned order acquires T1ce second for surgery and follow-up, and FLAIR second for radiotherapy, which needs no contrast. On the test split it outperforms both clinical orders and random selection for every purpose (Table~\ref{tab:policies}, Fig.~\ref{fig:policies}). After two sequences TC Dice rises from 0.758 to 0.898 and ET Dice from 0.653 to 0.873. AUC gains over the consensus order are $+0.067$ [0.058, 0.077] for surgery, $+0.009$ [0.006, 0.011] for radiotherapy and $+0.110$ [0.098, 0.123] for follow-up; over the Kronberg order, $+0.045$, $+0.014$ and $+0.072$. All comparisons with consensus, Kronberg and random are significant after Holm correction ($p<10^{-17}$). The per-patient oracle remains ahead by only 0.003--0.005 AUC.
+
+\begin{table*}[t]
+\caption{Dice of the Purpose Region After $k$ Sequences, and AUC (Test, 216 Exams per Purpose)}
+\label{tab:policies}
+\centering
+\begin{tabular}{l ccccc c ccccc c ccccc}
+\toprule
+& \multicolumn{5}{c}{Surgery (TC)} && \multicolumn{5}{c}{Radiotherapy (WT)} && \multicolumn{5}{c}{Follow-up (ET)}\\
+\cmidrule{2-6}\cmidrule{8-12}\cmidrule{14-18}
+Policy & 1 & 2 & 3 & 4 & AUC && 1 & 2 & 3 & 4 & AUC && 1 & 2 & 3 & 4 & AUC\\
+\midrule
+Consensus & .732 & .758 & .770 & .911 & .793 && .815 & .857 & .887 & .900 & .865 && .628 & .653 & .666 & .889 & .709\\
+Kronberg~\cite{kronberg2022} & .732 & .758 & .859 & .911 & .815 && .815 & .852 & .873 & .900 & .860 && .628 & .656 & .814 & .889 & .747\\
+Random & .732 & .801 & .853 & .911 & .824 && .815 & .866 & .887 & .900 & .867 && .628 & .720 & .800 & .889 & .759\\
+\textbf{Purpose order} & .732 & \textbf{.898} & .898 & .911 & \textbf{.860} && .815 & \textbf{.882} & .897 & .900 & \textbf{.874} && .628 & \textbf{.873} & .885 & .889 & \textbf{.819}\\
+Oracle & .732 & .900 & .911 & .911 & .863 && .815 & .894 & .903 & .900 & .878 && .628 & .875 & .893 & .889 & .821\\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=0.85\textwidth]{figs/fig2_policies.png}
+\caption{Mean Dice of the purpose region as sequences are added (test). The learned purpose order gains at the second sequence; the clinical orders wait for T1ce until the third or fourth.}
+\label{fig:policies}
+\end{figure*}
+
+\subsection{Purpose Changes the Best Next Sequence}
+The sequence that maximises TC Dice is worse for WT by at least 0.005 in 36.9\% of partial exams on the learning split, 33.2\% on validation and 33.9\% on test, supporting H2. H1, framed against the best fixed rule, is not supported: the purpose order matches the oracle in most exams, and the remaining per-patient differences are small.
+
+\subsection{Uncertainty Predicts Segmentation Quality}
+Agreement between the eight passes correlates with true Dice both pooled and within a single subset, where it ranks patients rather than subset sizes (Table~\ref{tab:unc}, Fig.~\ref{fig:calib}). Voxel expected calibration error (ECE) stays below 0.012. The soft-Dice estimate is coarse after one sequence (mean absolute error 0.12--0.29) and sharp after four (0.05--0.06).
+
+\begin{table}[t]
+\caption{Spearman Correlation of Label-Free Agreement With True Dice, and Voxel ECE (Validation)}
+\label{tab:unc}
+\centering
+\begin{tabular}{lccc}
+\toprule
+Region & $\rho$ pooled & $\rho$ within subset & ECE, 1$\to$4 seq.\\
+\midrule
+WT & 0.86 & 0.84 & 0.011$\to$0.006\\
+TC & 0.92 & 0.81 & 0.006$\to$0.001\\
+ET & 0.87 & 0.74 & 0.009$\to$0.001\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=0.85\textwidth]{figs/fig3_calibration.png}
+\caption{(a, b) Label-free disagreement between eight test-time passes against true Dice for tumour core and enhancing tumour, by number of sequences. (c) Voxel reliability diagram.}
+\label{fig:calib}
+\end{figure*}
+
+\subsection{Adaptive Stopping and Contrast}
+With thresholds fixed on validation, the adaptive rule shortens surgical exams by 2.1\,min (95\% CI 1.5--2.7) with unchanged Dice loss, and follow-up exams by 3.1\,min (2.5--3.7) at a non-significant Dice cost of $+0.006$ ($-0.003$ to $+0.018$); radiotherapy shows no difference (Table~\ref{tab:stop}, Fig.~\ref{fig:tradeoff}). The adaptive rule improves the whole Dice--time curve for all purposes (AUC $+0.010$, $+0.005$, $+0.018$). Its gain predictor picks the best next sequence no more often than the purpose order (90.2\% vs.\ 90.5\% of choices within 0.005 of the best), so the benefit comes from deciding when to stop, not which sequence to take. For radiotherapy, 75\% of exams stay within 0.02 Dice of the full exam without gadolinium (H4); for surgery and follow-up none do.
+
+\begin{table}[t]
+\caption{Stopping Rules at Validation-Chosen Thresholds (Test; Full Exam = 18\,min)}
+\label{tab:stop}
+\centering
+\begin{tabular}{llccc}
+\toprule
+Purpose & Rule & Min & Loss & No contrast\\
+\midrule
+\multirow{3}{*}{Surgery} & Population & 11.5 & 0.014 & 0\%\\
+& Confidence & 9.5 & 0.010 & 4\%\\
+& \textbf{Adaptive} & \textbf{9.4} & 0.014 & 0\%\\
+\midrule
+\multirow{3}{*}{Radiotherapy} & Population & 10.2 & 0.016 & 75\%\\
+& Confidence & 11.5 & 0.006 & 46\%\\
+& \textbf{Adaptive} & \textbf{10.0} & 0.015 & 69\%\\
+\midrule
+\multirow{3}{*}{Follow-up} & Population & 14.2 & 0.002 & 0\%\\
+& Confidence & 11.9 & 0.004 & 1\%\\
+& \textbf{Adaptive} & \textbf{11.2} & 0.008 & 0\%\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=0.85\textwidth]{figs/fig4_tradeoff.png}
+\caption{Dice--time trade-off of the stopping rules over all thresholds (test). Stars mark operating points chosen on validation.}
+\label{fig:tradeoff}
+\end{figure*}
+
+\subsection{Harmful Additions}
+On validation, adding T1 to FLAIR lowered WT Dice by 0.010 on average and in 30\% of exams; on test the effect was at most $-0.009$ and harmful in 2--20\% of exams. H5 is only partly supported: some additions occasionally hurt, but not systematically.
+
+\subsection{Robustness to Architecture}
+Repeating the pipeline with a 3D U-Net gives the same conclusions (Table~\ref{tab:robust}). The two networks choose the same best next sequence in 39 of 42 (acquired set, purpose) cases; the three disagreements concern which non-contrast sequence comes third. H2 grows stronger with the weaker model, and adaptive stopping still saves time, though less, consistent with its less sharp uncertainty.
+
+\begin{table}[t]
+\caption{SegResNet Versus 3D U-Net (Test)}
+\label{tab:robust}
+\centering
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{lcc}
+\toprule
+Measure & SegResNet & U-Net\\
+\midrule
+Full-exam Dice, WT/TC/ET & .900/.911/.889 & .889/.862/.730\\
+Same best next sequence & -- & 39/42 (93\%)\\
+AUC gain vs.\ consensus, S/R/F & .067/.009/.110 & .082/.011/.082\\
+Oracle gap in AUC & .003--.005 & .004--.007\\
+H2 share of partial exams & 33.9\% & 43.3\%\\
+Adaptive min saved, S/R/F & 2.1/0.2/3.1 & 0.7/0.2/1.7\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{Discussion}
+\textbf{Which sequence to take next is a population question; when to stop is a per-patient one.} A purpose order learned from 55 patients is almost as good as choosing with hindsight for each patient, and an uncertainty-fed gain predictor does not beat it at choosing. Patients differ in how soon their segmentation is good enough, and that is what the network's own uncertainty can tell. Protocol design and per-patient stopping can therefore be developed separately.
+
+\textbf{Purpose matters, and clinical orders pay for ignoring it.} Deferring T1ce costs 0.14 TC Dice and 0.22 ET Dice after two sequences, the stage at which an interrupted exam would stop. This agrees with Kronberg \textit{et al.}'s advice to acquire T1ce early~\cite{kronberg2022} and refines it: for radiotherapy, FLAIR should come second and contrast can often be skipped, relevant given concern about gadolinium deposition~\cite{gulani2017}.
+
+\textbf{Uncertainty ranks exams better than it measures them.} The label-free Dice estimate is optimistic after a single sequence, yet its ranking is strong and its maps localise errors (Fig.~\ref{fig:case}). Stopping rules should therefore use thresholds calibrated on held-out data rather than treat the estimate as an absolute Dice.
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=0.85\textwidth]{figs/fig5_case.png}
+\caption{Test patient ME2 acquired in the learned surgery order. Top: tumour-core segmentation (red) against the expert label (yellow). Bottom: predictive entropy. With T1 alone the core leaks into oedema (Dice 0.51) and the uncertainty lies on that band; T1ce corrects it (0.96), and FLAIR and T2 add nothing.}
+\label{fig:case}
+\end{figure*}
+
+\textbf{Limitations.} Missing sequences are simulated by withholding them from complete exams; a truly incomplete exam may differ. Gains are measured with segmenters trained with sequence dropout, and subset-specific models might rank sequences differently. The cohort is preoperative glioblastoma from one public dataset in which two of eight hospitals contribute 77\% of patients. Scan times are typical values and the contrast penalty is a modelling choice. The contrast-omission share for radiotherapy uses a tolerance threshold chosen on the test split and should be read as descriptive. Dice is a proxy; clinical value was not measured.
+
+\section{Conclusion}
+The best next MRI sequence for glioblastoma segmentation depends on what the segmentation is for. A purpose-specific order learned once from a small cohort recovers nearly all of the accuracy a per-patient oracle could reach and outperforms the consensus and Kronberg orders by up to 0.22 Dice after two sequences. The segmenter's own uncertainty then decides when each exam can stop, saving 2--3 minutes in surgical and follow-up exams, while most radiotherapy exams can omit gadolinium. Future work should test these policies on prospectively interrupted exams, other tumour types and centres, and clinical end points beyond Dice.
+
+\section*{Code and Data Availability}
+Code, evaluation outputs and figure scripts: \url{https://github.com/tinySage/imagine-then-scan}. Interactive viewer: \url{https://imagine-then-scan.vercel.app}. Data: OpenNeuro dataset ds007045~\cite{openneuro}.
+
+\section*{Acknowledgment}
+The author thanks the contributors of OpenNeuro dataset ds007045 and Kaggle for providing GPU compute.
+
+\begin{thebibliography}{00}
+\bibitem{louis2021} D. N. Louis \textit{et al.}, ``The 2021 WHO classification of tumors of the central nervous system: a summary,'' \textit{Neuro-Oncology}, vol. 23, no. 8, pp. 1231--1251, 2021.
+\bibitem{ellingson2015} B. M. Ellingson \textit{et al.}, ``Consensus recommendations for a standardized brain tumor imaging protocol in clinical trials,'' \textit{Neuro-Oncology}, vol. 17, no. 9, pp. 1188--1198, 2015.
+\bibitem{menze2015} B. H. Menze \textit{et al.}, ``The multimodal brain tumor image segmentation benchmark (BRATS),'' \textit{IEEE Trans. Med. Imag.}, vol. 34, no. 10, pp. 1993--2024, 2015.
+\bibitem{bakas2017} S. Bakas \textit{et al.}, ``Advancing The Cancer Genome Atlas glioma MRI collections with expert segmentation labels and radiomic features,'' \textit{Sci. Data}, vol. 4, Art. no. 170117, 2017.
+\bibitem{baid2021} U. Baid \textit{et al.}, ``The RSNA-ASNR-MICCAI BraTS 2021 benchmark on brain tumor segmentation and radiogenomic classification,'' arXiv:2107.02314, 2021.
+\bibitem{kronberg2022} R. M. Kronberg, D. Meskelevicius, M. Sabel, M. Kollmann, C. Rubbert, and I. Fischer, ``Optimal acquisition sequence for AI-assisted brain tumor segmentation under the constraint of largest information gain per additional MRI sequence,'' \textit{Neurosci. Inform.}, vol. 2, no. 4, Art. no. 100053, 2022, doi: 10.1016/j.neuri.2022.100053.
+\bibitem{huang2025} J. Huang \textit{et al.}, ``Brain tumor segmentation using deep learning: high performance with minimized MRI data,'' \textit{Front. Radiol.}, vol. 5, Art. no. 1616293, 2025, doi: 10.3389/fradi.2025.1616293.
+\bibitem{havaei2016} M. Havaei, N. Guizard, N. Chapados, and Y. Bengio, ``HeMIS: Hetero-modal image segmentation,'' in \textit{Proc. MICCAI}, LNCS vol. 9901, 2016, pp. 469--477.
+\bibitem{dorent2019} R. Dorent, S. Joutard, M. Modat, S. Ourselin, and T. Vercauteren, ``Hetero-modal variational encoder-decoder for joint modality completion and segmentation,'' in \textit{Proc. MICCAI}, LNCS vol. 11765, 2019, pp. 74--82.
+\bibitem{ding2021} Y. Ding, X. Yu, and Y. Yang, ``RFNet: Region-aware fusion network for incomplete multi-modal brain tumor segmentation,'' in \textit{Proc. IEEE/CVF ICCV}, 2021, pp. 3975--3984.
+\bibitem{myronenko2019} A. Myronenko, ``3D MRI brain tumor segmentation using autoencoder regularization,'' in \textit{Brainlesion: Glioma, Multiple Sclerosis, Stroke and Traumatic Brain Injuries (BrainLes 2018)}, LNCS vol. 11384, 2019, pp. 311--320.
+\bibitem{cicek2016} \"O. \c{C}i\c{c}ek, A. Abdulkadir, S. S. Lienkamp, T. Brox, and O. Ronneberger, ``3D U-Net: Learning dense volumetric segmentation from sparse annotation,'' in \textit{Proc. MICCAI}, 2016, pp. 424--432.
+\bibitem{gal2016} Y. Gal and Z. Ghahramani, ``Dropout as a Bayesian approximation: Representing model uncertainty in deep learning,'' in \textit{Proc. ICML}, 2016, pp. 1050--1059.
+\bibitem{wang2019} G. Wang, W. Li, M. Aertsen, J. Deprest, S. Ourselin, and T. Vercauteren, ``Aleatoric uncertainty estimation with test-time augmentation for medical image segmentation with convolutional neural networks,'' \textit{Neurocomputing}, vol. 338, pp. 34--45, 2019.
+\bibitem{mehrtash2020} A. Mehrtash, W. M. Wells, C. M. Tempany, P. Abolmaesumi, and T. Kapur, ``Confidence calibration and predictive uncertainty estimation for deep medical image segmentation,'' \textit{IEEE Trans. Med. Imag.}, vol. 39, no. 12, pp. 3868--3878, 2020.
+\bibitem{jungo2019} A. Jungo and M. Reyes, ``Assessing reliability and challenges of uncertainty estimations for medical image segmentation,'' in \textit{Proc. MICCAI}, LNCS vol. 11765, 2019, pp. 48--56.
+\bibitem{zhang2019} Z. Zhang, A. Romero, M. J. Muckley, P. Vincent, L. Yang, and M. Drozdzal, ``Reducing uncertainty in undersampled MRI reconstruction with active acquisition,'' in \textit{Proc. IEEE/CVF CVPR}, 2019, pp. 2049--2058.
+\bibitem{bakker2020} T. Bakker, H. van Hoof, and M. Welling, ``Experimental design for MRI by greedy policy search,'' in \textit{Proc. NeurIPS}, 2020.
+\bibitem{gulani2017} V. Gulani, F. Calamante, F. G. Shellock, E. Kanal, and S. B. Reeder, ``Gadolinium deposition in the brain: summary of evidence and recommendations,'' \textit{Lancet Neurol.}, vol. 16, no. 7, pp. 564--570, 2017.
+\bibitem{wen2010} P. Y. Wen \textit{et al.}, ``Updated response assessment criteria for high-grade gliomas: Response Assessment in Neuro-Oncology working group,'' \textit{J. Clin. Oncol.}, vol. 28, no. 11, pp. 1963--1972, 2010.
+\bibitem{cardoso2022} M. J. Cardoso \textit{et al.}, ``MONAI: An open-source framework for deep learning in healthcare,'' arXiv:2211.02701, 2022.
+\bibitem{pedregosa2011} F. Pedregosa \textit{et al.}, ``Scikit-learn: Machine learning in Python,'' \textit{J. Mach. Learn. Res.}, vol. 12, pp. 2825--2830, 2011.
+\bibitem{holm1979} S. Holm, ``A simple sequentially rejective multiple test procedure,'' \textit{Scand. J. Statist.}, vol. 6, no. 2, pp. 65--70, 1979.
+\bibitem{openneuro} OpenNeuro, dataset ds007045. [Online]. Available: \url{https://openneuro.org/datasets/ds007045}
+\bibitem{fonov2011} V. Fonov \textit{et al.}, ``Unbiased average age-appropriate atlases for pediatric studies,'' \textit{NeuroImage}, vol. 54, no. 1, pp. 313--327, 2011.
+\end{thebibliography}
+
+\end{document}

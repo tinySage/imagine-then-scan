@@ -18,6 +18,10 @@ Muktanan Mohapatra · M.Tech Computer Science and Engineering · ITER, Siksha 'O
 
 </div>
 
+## Paper
+
+**[Which Scan Next? (IEEE conference format, PDF)](paper/Which_Scan_Next_IEEE.pdf)** with LaTeX source in `paper/` (IEEEtran, compiles with `pdflatex main.tex`).
+
 ## The idea
 
 A brain-tumour MRI exam acquires four sequences (T1, T1ce, T2, FLAIR) in one fixed order, whatever the segmentation will be used for. But a **surgeon** needs the tumour core, a **radiotherapy** plan needs the whole tumour including oedema, and **follow-up** tracks the enhancing tumour. One 3D network that can segment from **any** of the 15 sequence subsets lets us ask:
@@ -137,6 +141,7 @@ scripts/        pipeline steps 00–11
 src/data/       dataset, 15 sequence subsets, 8-channel input, crops, augmentation
 tests/          unit tests (real cache when attached, otherwise synthetic)
 viewer/         Which Scan Next? interactive particle viewer (deployed on Vercel)
+paper/          IEEE-format paper: LaTeX source, figures and PDF
 docs/           screenshots and figures for this README
 archive/        latent autoencoder from an earlier generative plan, not used in the results
 ```
