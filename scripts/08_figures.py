@@ -245,38 +245,55 @@ def fig7():
     feat = pd.read_csv(need(f"features_{a.split}.csv"))
     if a.case:
         sub = a.case
-    else:                                                   # median tumour size, so the case is typical
-        v = feat[(feat.region == "WT") & (feat.n_seq == 4) & feat.subject.isin(subs)].set_index("subject").vol
-        sub = (v - v.median()).abs().idxmin()
+    else:   # most instructive case: T1 alone is poor for the core, T1+T1ce is good
+        tc = feat[(feat.region == "TC") & feat.subject.isin(subs)].pivot_table(index="subject", columns="subset", values="true_dice")
+        ok = tc[(tc["t1+t1ce+t2+flair"] > 0.85) & (tc["t1+t1ce"] > 0.85)]
+        sub = (ok["t1+t1ce"] - ok["t1"]).idxmax() if len(ok) else tc.index[0]
+    from scipy.ndimage import zoom
     img, labl = load_case(cache, sub)
     mp = np.load(f"{mdir}/{sub}.npz"); prob, ent = mp["prob"] / 255.0, mp["entropy"] / 255.0
     path = ["t1", "t1ce", "flair", "t2"]                    # surgery purpose order from T1
     idx = {subset_name(s): i for i, s in enumerate(SUBSETS)}
     z = int(np.argmax((labl > 0).sum((0, 1))))              # axial slice with most tumour
-    zh = z // 2
-    base = img[3][::2, ::2, z]                              # FLAIR, matched to half-resolution maps
-    truth_tc = np.isin(labl, (1, 3))[::2, ::2, z]
+    zh = min(z // 2, prob.shape[-1] - 1)
+    base = img[3][:, :, z].astype(np.float32)               # FLAIR, full resolution
+    brain = img[:4, :, :, z].any(0)
+    xs, ys = np.where(brain); pad = 3
+    sl = (slice(max(xs.min() - pad, 0), xs.max() + pad + 1), slice(max(ys.min() - pad, 0), ys.max() + pad + 1))
+
+    def up(m):                                              # half-res map -> full-res slice
+        u = zoom(m, 2, order=1)[: base.shape[0], : base.shape[1]]
+        out = np.zeros_like(base); out[: u.shape[0], : u.shape[1]] = u
+        return out[sl]
+
+    show = np.ma.masked_where(~brain[sl], base[sl])
+    gray = plt.cm.gray.copy(); gray.set_bad("black")
+    truth_tc = np.isin(labl[:, :, z], (1, 3))[sl]
     fs = feat[(feat.subject == sub) & (feat.region == "TC")].set_index("subset")
     fig, axs = plt.subplots(2, 4, figsize=(DOUBLE, 3.9))
     for k in range(4):
         S = "+".join(s for s in SEQS if s in path[:k + 1])
         i = idx[S]
-        for row, (ax, layer) in enumerate(zip(axs[:, k], [prob[i, 1, :, :, zh], ent[i, 1, :, :, zh]])):
-            ax.imshow(np.rot90(base), cmap="gray", vmin=-2, vmax=3)
+        for row, ax in enumerate(axs[:, k]):
+            ax.imshow(np.rot90(show), cmap=gray, vmin=-2, vmax=3, interpolation="bilinear")
             if row == 0:
-                ax.contour(np.rot90(truth_tc), [0.5], colors="#FFD23F", linewidths=0.7)
-                ax.contour(np.rot90(layer), [0.5], colors="#C2352F", linewidths=0.9)
+                ax.contour(np.rot90(truth_tc), [0.5], colors="#FFD23F", linewidths=0.8)
+                ax.contour(np.rot90(up(prob[i, 1, :, :, zh])), [0.5], colors="#E0352B", linewidths=1.0)
                 r = fs.loc[S]
                 ax.set_title(f"+{SEQ_LABEL[path[k]]}\nDice {r.true_dice:.2f} · est. {r.sample_dice:.2f}", fontsize=7.5)
             else:
-                ax.imshow(np.rot90(np.ma.masked_less(layer, 0.05)), cmap="magma", vmin=0, vmax=1, alpha=0.85)
+                e = up(ent[i, 1, :, :, zh])
+                im = ax.imshow(np.rot90(np.ma.masked_less(e, 0.04)), cmap="magma", vmin=0, vmax=1,
+                               alpha=0.9, interpolation="bilinear")
             ax.set_xticks([]); ax.set_yticks([])
-            for s in ax.spines.values():
-                s.set_visible(False)
+            for s_ in ax.spines.values():
+                s_.set_visible(False)
     axs[0, 0].set_ylabel("Tumour core\n(red: model, yellow: expert)", fontsize=7)
     axs[1, 0].set_ylabel("Uncertainty\n(predictive entropy)", fontsize=7)
+    cax = fig.add_axes([0.92, 0.08, 0.012, 0.36])
+    cb = fig.colorbar(im, cax=cax); cb.set_label("bits", fontsize=7); cb.outline.set_visible(False)
     fig.suptitle(f"Patient {sub}: acquiring for surgery", fontsize=8.5, y=1.0)
-    fig.tight_layout(h_pad=0.3, w_pad=0.2); save(fig, "fig7_case")
+    fig.subplots_adjust(left=0.06, right=0.9, wspace=0.04, hspace=0.12); save(fig, "fig7_case")
 
 
 def fig8():
