@@ -182,7 +182,6 @@ def fig5():
             for pol in ["population", "adaptive"]:
                 r = op[(op.purpose == purpose) & (op.policy == pol)]
                 if len(r):
-                    ax.plot(r.minutes, 1 - 0 * r.minutes, alpha=0)  # keep limits
                     d = t[(t.policy == pol) & (t.purpose == purpose) & (t.thr == r.thr.iloc[0])].dice
                     if len(d):
                         ax.plot(r.minutes.iloc[0], d.iloc[0], "*", ms=11, color=POL[pol][0],
@@ -206,16 +205,14 @@ def fig6():
         q = f[f.region == reg]
         for n in range(1, 5):
             s = q[q.n_seq == n]
-            ax.scatter(np.clip(1 - s.sample_dice, 1e-4, 1), s.true_dice, s=4, alpha=0.45, color=cols[n - 1],
+            ax.scatter(np.clip(1 - s.sample_dice, 3e-3, 1), s.true_dice, s=4, alpha=0.45, color=cols[n - 1],
                        lw=0, label=f"{n} seq")
         rho = q.sample_dice.rank().corr(q.true_dice.rank())
-        ax.set_xscale("log"); ax.set_xlim(1e-4, 1); ax.set_ylim(-0.02, 1.02)
+        ax.set_xscale("log"); ax.set_xlim(3e-3, 1); ax.set_ylim(-0.02, 1.02)
         ax.set_xlabel("Disagreement between passes\n(1 − agreement, no labels)"); ax.set_ylabel(f"True Dice, {reg}")
         ax.text(0.04, 0.06, f"Spearman ρ = {rho:.2f}", transform=ax.transAxes)
         ax.grid(color=GRID, lw=0.5)
         panel_letter(ax, "ab"[k])
-    axs[0].legend(frameon=False, loc="lower right", markerscale=3, handletextpad=0.1)
-    axs[0].legend(frameon=False, loc="upper right", markerscale=3, handletextpad=0.1)
     ax = axs[2]
     for n in range(1, 5):
         g = c[(c.n_seq == n) & (c.n > 0)].groupby("bin")[["n"]].sum()
@@ -247,14 +244,16 @@ def fig7():
         sub = a.case
     else:   # most instructive case: T1 alone is poor for the core, T1+T1ce is good
         tc = feat[(feat.region == "TC") & feat.subject.isin(subs)].pivot_table(index="subject", columns="subset", values="true_dice")
-        ok = tc[(tc["t1+t1ce+t2+flair"] > 0.85) & (tc["t1+t1ce"] > 0.85)]
+        vol = feat[(feat.region == "TC") & (feat.subset == "t1+t1ce+t2+flair")].set_index("subject").vol
+        ok = tc[(tc["t1+t1ce+t2+flair"] > 0.85) & (tc["t1+t1ce"] > 0.85) & tc["t1"].between(0.3, 0.8)
+                & (vol.reindex(tc.index) > vol.median())]
         sub = (ok["t1+t1ce"] - ok["t1"]).idxmax() if len(ok) else tc.index[0]
     from scipy.ndimage import zoom
     img, labl = load_case(cache, sub)
     mp = np.load(f"{mdir}/{sub}.npz"); prob, ent = mp["prob"] / 255.0, mp["entropy"] / 255.0
     path = ["t1", "t1ce", "flair", "t2"]                    # surgery purpose order from T1
     idx = {subset_name(s): i for i, s in enumerate(SUBSETS)}
-    z = int(np.argmax((labl > 0).sum((0, 1))))              # axial slice with most tumour
+    z = int(np.argmax(np.isin(labl, (1, 3)).sum((0, 1))))   # axial slice with most tumour core
     zh = min(z // 2, prob.shape[-1] - 1)
     base = img[3][:, :, z].astype(np.float32)               # FLAIR, full resolution
     brain = img[:4, :, :, z].any(0)
