@@ -1,0 +1,6 @@
+{
+  "rewrites": [
+    { "source": "/", "destination": "/viewer/index.html" },
+    { "source": "/scan_story_data.json", "destination": "/viewer/scan_story_data.json" }
+  ]
+}
