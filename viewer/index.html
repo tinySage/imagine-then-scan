@@ -27,7 +27,8 @@ button{font:inherit;color:inherit;cursor:pointer}
 #stage canvas{display:block;width:100%;height:100%}
 #load{position:fixed;inset:0;display:grid;place-items:center;color:var(--pink);font-weight:200;letter-spacing:.02em;pointer-events:none;transition:opacity 1.2s}
 #load.gone{opacity:0}
-.panel{position:fixed;left:clamp(16px,3vw,40px);top:clamp(16px,3vw,36px);width:min(300px,calc(100vw - 32px));display:grid;gap:22px}
+.panel{position:fixed;left:clamp(16px,3vw,40px);top:clamp(16px,3vw,36px);width:min(300px,calc(100vw - 32px));display:grid;gap:18px;max-height:calc(100vh - 2*clamp(16px,3vw,36px));overflow-y:auto;scrollbar-width:none;z-index:2}
+.panel::-webkit-scrollbar{display:none}
 h1{font-weight:200;font-size:clamp(30px,3.4vw,42px);line-height:1.05;margin:0;letter-spacing:-.01em}
 h1 em{font-style:normal;color:var(--pink)}
 .sub{color:var(--dim);margin:8px 0 0;font-size:14px;max-width:30ch}
@@ -41,25 +42,37 @@ h1 em{font-style:normal;color:var(--pink)}
 .delta{font-size:14px;color:var(--hot);font-variant-numeric:tabular-nums}
 .kv{display:flex;justify-content:space-between;font-size:14px;color:var(--dim);border-top:1px solid var(--line);padding-top:8px;font-variant-numeric:tabular-nums}
 .kv b{font-weight:400;color:var(--ink)}
+.kv span[title]{text-decoration:underline dotted rgba(155,143,149,.6);text-underline-offset:3px;cursor:help}
+.seqinfo{font-size:14px;color:var(--dim);border-left:1px solid var(--pink);padding:2px 0 2px 12px;line-height:1.45}
+.seqinfo b{color:var(--pink);font-weight:400}
+#labels{position:fixed;inset:0;pointer-events:none;z-index:1}
+#labels svg{position:absolute;inset:0;width:100%;height:100%;overflow:visible}
+.tag{position:absolute;font-size:13px;line-height:1.25;color:var(--ink);white-space:nowrap;transition:opacity .5s}
+.tag small{display:block;color:var(--dim);font-size:12px}
+.tag.anat{color:var(--dim);font-size:12px;letter-spacing:.04em;transform:translate(-50%,-50%)}
+.aboutbtn{position:fixed;right:clamp(16px,3vw,36px);top:clamp(16px,3vw,36px);z-index:3;background:none;border:1px solid var(--pink);color:var(--pink);border-radius:999px;padding:9px 16px;min-height:40px;font-size:14px}
+.aboutbtn:hover{background:rgba(244,182,204,.12)}
 </style>
 <div id="stage"></div>
+<div id="labels" aria-hidden="true"><svg id="leaders"></svg></div>
 <div id="load">gathering particles…</div>
 
 <aside class="panel" id="panel">
   <header>
     <h1>Which scan <em>next?</em></h1>
-    <p class="sub">A model reads a real MRI exam one sequence at a time. Pink is what it believes is tumour; shimmer is doubt.</p>
+    <p class="sub">Purpose-aware MRI acquisition for glioblastoma. A 3D segmentation network reads a real exam one sequence at a time: pink is what it labels as tumour, shimmer is its uncertainty.</p>
   </header>
   <div><p class="lab">Patient</p><div class="seg" id="cases"></div></div>
   <div><p class="lab">Segmenting for</p><div class="seg" id="purposes"></div></div>
   <div><p class="lab">Scan order</p><div class="seg" id="orders"></div></div>
   <div>
-    <p class="lab" id="rlab">Tumour core Dice</p>
+    <p class="lab"><span id="rlab">Tumour core Dice</span> <span title="Dice similarity: overlap between the model's segmentation and the neuroradiologist's, from 0 (none) to 1 (identical)" style="cursor:help;border:1px solid var(--line);border-radius:50%;display:inline-grid;place-items:center;width:17px;height:17px;font-size:11px">?</span></p>
     <div class="read"><span class="big" id="dice">–</span><span class="delta" id="delta"></span></div>
-    <div class="kv" style="margin-top:12px"><span>Model's own estimate</span><b id="est">–</b></div>
+    <div class="kv" style="margin-top:12px"><span title="The model's guess of its own Dice, made without the expert label: agreement between 8 test-time passes">Model's own estimate</span><b id="est">–</b></div>
     <div class="kv"><span>Scan time</span><b id="mins">–</b></div>
     <div class="kv"><span>Contrast injected</span><b id="gad">–</b></div>
   </div>
+  <div class="seqinfo" id="seqinfo"></div>
 </aside>
 
 <style>
@@ -77,7 +90,7 @@ h1 em{font-style:normal;color:var(--pink)}
 .btn:hover{transform:translateY(-1px)}
 .btn[disabled]{opacity:.3;cursor:default;transform:none}
 .btn.ghost{background:none;color:var(--pink);font-weight:400}
-.legend{position:fixed;right:clamp(16px,3vw,36px);top:clamp(16px,3vw,36px);display:grid;gap:8px;font-size:13px;color:var(--dim);text-align:right}
+.legend{position:fixed;right:clamp(16px,3vw,36px);top:calc(clamp(16px,3vw,36px) + 56px);display:grid;gap:8px;font-size:13px;color:var(--dim);text-align:right}
 .legend span{display:flex;gap:8px;align-items:center;justify-content:flex-end}
 .legend i{width:9px;height:9px;border-radius:50%;display:inline-block}
 .legend label{display:flex;gap:8px;align-items:center;justify-content:flex-end;cursor:pointer;color:var(--ink);margin-top:6px}
@@ -91,13 +104,15 @@ h1 em{font-style:normal;color:var(--pink)}
   body{overflow:auto;display:flex;flex-direction:column}
   #stage{position:relative;inset:auto;height:58vh;order:1}
   .exam{position:static;transform:none;order:2;width:auto;margin:0 16px;gap:12px}
-  .panel{position:static;order:3;width:auto;margin:28px 16px 0;gap:20px}
+  .panel{position:static;order:3;width:auto;margin:28px 16px 0;gap:20px;max-height:none;overflow:visible}
   .panel header{order:-1}
   .legend{position:static;order:4;margin:28px 16px 0;text-align:left}
   .legend span,.legend label{justify-content:flex-end;flex-direction:row-reverse}
   .foot{position:static;order:5;text-align:left;max-width:none;margin:24px 16px 32px}
   .foot p:first-child{display:block}
   #load{position:absolute;height:58vh}
+  .aboutbtn{position:absolute;top:12px;right:12px}
+  .tag{font-size:11px}.tag small{display:none}
 }
 </style>
 <section class="exam">
@@ -109,17 +124,115 @@ h1 em{font-style:normal;color:var(--pink)}
   </div>
 </section>
 <div class="legend">
-  <span>oedema <i style="background:#f8d7e3;opacity:.7"></i></span>
-  <span>tumour core <i style="background:#f4b6cc"></i></span>
-  <span>enhancing <i style="background:#ff8fb8"></i></span>
-  <span>shimmer = uncertainty <i style="background:none;border:1px dashed #f4b6cc"></i></span>
-  <label><input type="checkbox" id="truth"> expert outline</label>
+  <span>peritumoral oedema <i style="background:#f8d7e3;opacity:.7"></i></span>
+  <span>necrotic / non-enhancing core <i style="background:#f4b6cc"></i></span>
+  <span>enhancing tumour <i style="background:#ff8fb8"></i></span>
+  <span>shimmer = model uncertainty <i style="background:none;border:1px dashed #f4b6cc"></i></span>
+  <label><input type="checkbox" id="lbl" checked> anatomical labels</label>
+  <label><input type="checkbox" id="truth"> expert segmentation</label>
 </div>
 <footer class="foot">
   <p>Real test patients, OpenNeuro ds007045. SegResNet, uncertainty from 8 test-time passes. <a href="https://github.com/tinySage/imagine-then-scan">Code</a></p>
   <p class="copy">© 2026 Muktanan Mohapatra. All rights reserved.</p>
 </footer>
 
+
+<style>
+.veil{position:fixed;inset:0;z-index:10;background:rgba(0,0,0,.72);backdrop-filter:blur(6px);display:grid;place-items:center;padding:16px;transition:opacity .5s}
+.veil[hidden]{display:none}
+.card{max-width:560px;border:1px solid var(--line);border-radius:18px;background:#070406;padding:clamp(22px,4vw,36px);display:grid;gap:14px}
+.card h2{font-weight:200;font-size:clamp(28px,4vw,38px);line-height:1.08;margin:0}
+.card h2 em{font-style:normal;color:var(--pink)}
+.card p{margin:0;color:#cdbfc6}
+.card ol{margin:0;padding-left:20px;color:#cdbfc6;display:grid;gap:6px}
+.card .btns{justify-content:flex-start;margin-top:6px}
+.drawer{position:fixed;top:0;right:0;bottom:0;width:min(560px,100vw);z-index:11;background:#070406;border-left:1px solid var(--line);overflow-y:auto;padding:clamp(22px,4vw,40px);transform:translateX(102%);transition:transform .5s cubic-bezier(.2,.7,.2,1)}
+.drawer.open{transform:none}
+.drawer h2{font-weight:200;font-size:34px;line-height:1.08;margin:0 0 6px}
+.drawer h3{font-weight:400;font-size:17px;color:var(--pink);margin:28px 0 8px}
+.drawer p,.drawer li{color:#cdbfc6;font-size:15px}
+.drawer p{margin:0 0 10px}
+.drawer dl{margin:0;display:grid;gap:4px}
+.drawer dt{margin-top:8px}
+.drawer dt{color:var(--ink);font-weight:400}
+.drawer dd{margin:2px 0 0;color:#cdbfc6;font-size:15px}
+.drawer table{width:100%;border-collapse:collapse;font-size:14px;font-variant-numeric:tabular-nums}
+.drawer th,.drawer td{text-align:right;padding:7px 4px;border-bottom:1px solid var(--line)}
+.drawer th:first-child,.drawer td:first-child{text-align:left}
+.drawer th{font-weight:400;color:var(--dim)}
+.drawer td b{color:var(--pink);font-weight:400}
+.drawer ul{padding-left:18px;margin:0;display:grid;gap:6px}
+.drawer a{color:var(--pink)}
+.x{position:sticky;top:0;float:right;background:#070406;border:1px solid var(--line);border-radius:50%;width:40px;height:40px;font-size:18px;line-height:1}
+.fine{font-size:13px!important;color:var(--dim)!important}
+</style>
+<div class="veil" id="intro" hidden>
+  <div class="card" role="dialog" aria-labelledby="introh">
+    <h2 id="introh">Which scan <em>next?</em></h2>
+    <p>Brain-tumour MRI exams acquire four sequences in a fixed order. But a surgeon, a radiotherapy planner and a follow-up review each need a different part of the tumour. This study asks which sequence to acquire next for each purpose, and when to stop.</p>
+    <p>Here a 3D neural network segments a glioblastoma from real, held-out patient scans as each sequence arrives.</p>
+    <ol>
+      <li>Choose a patient and what the segmentation is for.</li>
+      <li>Press <b style="color:var(--pink);font-weight:400">Next scan</b> to acquire the next MRI sequence.</li>
+      <li>Watch the pink tumour sharpen and its shimmer, the model's uncertainty, settle.</li>
+    </ol>
+    <div class="btns"><button class="btn" id="begin">Begin the exam</button><button class="btn ghost" id="introabout">About the study</button></div>
+  </div>
+</div>
+<button class="aboutbtn" id="aboutbtn">About the study</button>
+<aside class="drawer" id="about" aria-label="About the study" tabindex="-1">
+  <button class="x" id="closeabout" aria-label="Close">×</button>
+  <h2>About the study</h2>
+  <p class="fine">Which Scan Next? Purpose-aware, uncertainty-guided MRI sequence acquisition for 3D glioblastoma segmentation. M.Tech CSE research project, ITER, Siksha 'O' Anusandhan, Bhubaneswar.</p>
+
+  <h3>The question</h3>
+  <p>Glioma MRI protocols usually acquire T1, T1ce, T2 and FLAIR in one fixed order. The resulting segmentation serves different decisions: surgery needs the tumour core that will be resected, radiotherapy needs the whole tumour including oedema, and follow-up tracks the enhancing tumour. We ask whether the best next sequence depends on that purpose, what fixed clinical orders cost, and whether the network's own uncertainty can tell, without ground truth, when further scans or a contrast injection are no longer worth it.</p>
+
+  <h3>What you are looking at</h3>
+  <dl>
+    <dt>Glioblastoma</dt><dd>The most common malignant primary brain tumour in adults (WHO CNS grade 4 glioma).</dd>
+    <dt>Peritumoral oedema</dt><dd>Swollen tissue around the tumour, often infiltrated by tumour cells. Bright on FLAIR and T2.</dd>
+    <dt>Necrotic / non-enhancing core</dt><dd>Dead or non-enhancing tumour tissue, usually at the centre.</dd>
+    <dt>Enhancing tumour</dt><dd>Active tumour where the blood–brain barrier is broken, so gadolinium leaks in and the tissue lights up on T1ce.</dd>
+    <dt>Tumour core and whole tumour</dt><dd>Tumour core = necrotic core + enhancing tumour. Whole tumour = tumour core + oedema.</dd>
+    <dt>Particles</dt><dd>Pale particles sample the brain surface. Pink particles sample the network's segmentation at the current step and fly to their new place when a sequence is added.</dd>
+    <dt>Shimmer</dt><dd>Model uncertainty: predictive entropy across 8 test-time passes (image flips and Monte-Carlo dropout). Still particles are confident ones.</dd>
+    <dt>Dice</dt><dd>Overlap between the network's segmentation and the expert's, from 0 (none) to 1 (identical).</dd>
+    <dt>Model's own estimate</dt><dd>The network's guess of its Dice, computed without the expert label from agreement between its 8 passes.</dd>
+  </dl>
+
+  <h3>The four MRI sequences</h3>
+  <dl id="seqdl"></dl>
+
+  <h3>Data and model</h3>
+  <p>OpenNeuro ds007045: 363 preoperative glioblastoma patients from 8 hospitals, with expert segmentations, registered to MNI152 space at 1 mm. Patients were split 217 training, 55 for learning orders, 37 validation and 54 test. One 3D SegResNet was trained with random sequence dropout so it accepts any of the 15 possible sequence combinations. The three patients shown are from the held-out test set, picked automatically as instructive cases.</p>
+
+  <h3>Key results, test set (54 patients)</h3>
+  <table>
+    <thead><tr><th>Dice after 2 sequences</th><th>Clinical order</th><th>Learned order</th><th>Per-patient best</th></tr></thead>
+    <tbody>
+      <tr><td>Surgery (tumour core)</td><td>0.758</td><td><b>0.898</b></td><td>0.900</td></tr>
+      <tr><td>Radiotherapy (whole tumour)</td><td>0.857</td><td><b>0.882</b></td><td>0.894</td></tr>
+      <tr><td>Follow-up (enhancing)</td><td>0.653</td><td><b>0.873</b></td><td>0.875</td></tr>
+    </tbody>
+  </table>
+  <ul style="margin-top:14px">
+    <li>The best next sequence depends on purpose: in about a third of partial exams, the best scan for surgery is clearly worse for radiotherapy.</li>
+    <li>Uncertainty tracks real accuracy (Spearman ρ 0.86–0.92), and a label-free stopping rule shortens surgery exams by 2.1 minutes (95% CI 1.5–2.7) at unchanged Dice, and follow-up exams by 3.1 minutes.</li>
+    <li>Radiotherapy exams can usually omit gadolinium: 75% stay within 0.02 Dice of the full exam.</li>
+    <li>The findings replicate with a 3D U-Net: 93% of next-scan decisions are identical.</li>
+  </ul>
+
+  <h3>How this viewer decides</h3>
+  <p><b style="color:var(--ink);font-weight:400">Learned order</b> is the purpose-specific order learned on 55 separate patients. <b style="color:var(--ink);font-weight:400">Clinical consensus</b> is T1, FLAIR, T2, then T1ce. The dashed ring marks where a simple label-free rule (stop once the estimated Dice reaches 0.96) would end the exam. Scan times are typical values: T1 and T2 4 minutes, T1ce and FLAIR 5 minutes.</p>
+
+  <h3>Limitations</h3>
+  <p>Missing sequences are simulated by withholding them from complete exams. The study uses one public dataset of preoperative glioblastoma. This is research software and must not be used for diagnosis or treatment decisions.</p>
+
+  <h3>Credits</h3>
+  <p>Muktanan Mohapatra, M.Tech Computer Science and Engineering, ITER, Siksha 'O' Anusandhan. Code: <a href="https://github.com/tinySage/imagine-then-scan">github.com/tinySage/imagine-then-scan</a>. Data: OpenNeuro ds007045, used under its licence.</p>
+  <p class="fine">© 2026 Muktanan Mohapatra. All rights reserved.</p>
+</aside>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
 <script>
@@ -133,6 +246,13 @@ const CLINICAL = ["t1", "flair", "t2", "t1ce"];
 const REG = ["oedema", "core", "enhancing"];
 const COL = {oedema: [0xf8d7e3, 0xffe9f1], core: [0xf4b6cc, 0xffd0e0], enhancing: [0xff8fb8, 0xffc2d8]};
 const $ = id => document.getElementById(id);
+const SEQINFO = {
+  t1: ["T1-weighted", "Anatomy in fine detail. The tumour is only faintly darker than brain, so its borders are hard to see."],
+  t1ce: ["T1-weighted after gadolinium contrast", "Lights up where the blood–brain barrier is broken: the enhancing tumour rim around the necrotic core."],
+  t2: ["T2-weighted", "Water is bright, so oedema and cysts stand out, but so does the fluid in the ventricles."],
+  flair: ["T2-FLAIR", "Like T2 with the fluid of the ventricles suppressed, so the oedema around the tumour stands out clearly."]};
+const RLABEL = {oedema: ["Peritumoral oedema", "bright on FLAIR / T2"], core: ["Necrotic / non-enhancing core", "tumour core, without enhancement"], enhancing: ["Enhancing tumour", "gadolinium uptake on T1ce"]};
+const OFF = {oedema: [120, -95], core: [150, 0], enhancing: [120, 95]};
 const S = {data: null, ci: 0, purpose: "surgery", order: "learned", step: 1};
 
 // ---- half floats ----
@@ -196,6 +316,8 @@ function cloud(n, color, hot, size, jitter, arc) {
 }
 
 let brain, truth, tum = {}, centre = [0, 0, 0], brainPending = false;
+const anchors = {}; for (const r of REG) anchors[r] = {t: new THREE.Vector3(), d: new THREE.Vector3(), on: false, init: false};
+const anat = {};
 const clouds = () => [brain, truth, ...REG.map(r => tum[r])].filter(Boolean);
 
 function fill(c, P, U, A) {   // write target (B) arrays; P may be shorter than n (then park at centre, invisible)
@@ -239,6 +361,11 @@ function buildCase(first) {
     pA[3*i] = r * Math.sin(ph) * Math.cos(th); pA[3*i+1] = r * Math.cos(ph); pA[3*i+2] = r * Math.sin(ph) * Math.sin(th); }
   else pA.set(brain.g.attributes.pB.array);
   fill(brain, B, null, 0.3); brain.g.attributes.aA.array.fill(first ? 0 : 0.3); brainPending = true;
+  let mn = [9, 9, 9], mx = [-9, -9, -9];
+  for (let i = 0; i < B.length; i += 3) for (let d = 0; d < 3; d++) { mn[d] = Math.min(mn[d], B[i+d]); mx[d] = Math.max(mx[d], B[i+d]); }
+  const cx = (mn[0] + mx[0]) / 2, cy = (mn[1] + mx[1]) / 2, cz = (mn[2] + mx[2]) / 2;
+  anat.Anterior = new THREE.Vector3(cx, cy, mn[2] - 0.12); anat.Posterior = new THREE.Vector3(cx, cy, mx[2] + 0.12);
+  anat.Superior = new THREE.Vector3(cx, mx[1] + 0.12, cz);
   REG.forEach((r, j) => {
     const n = Math.max(...Object.values(c.subsets).map(s => s[r].n), 1);
     if (!tum[r] || tum[r].n !== n) { if (tum[r]) group.remove(tum[r].pts); tum[r] = cloud(n, COL[r][0], COL[r][1], [3.2, 3.6, 4.0][j], 1, 0.09); }
@@ -261,6 +388,9 @@ function showStep(dur) {
   const R = regionData(c, name), em = EMPH[S.purpose];
   REG.forEach((r, j) => { commit(tum[r]); fill(tum[r], R[j][0], R[j][1] ? Float32Array.from(R[j][1], v => v / 255) : null, [0.16, 0.3, 0.42][j]); tum[r].m.uniforms.emph.value = em[j]; });
   if (!brainPending) commit(brain); brainPending = false;
+  REG.forEach((r, j) => { const P = R[j][0]; if (!P || !P.length) { anchors[r].on = false; return; }
+    let x = 0, y = 0, z = 0; const n = P.length / 3; for (let i = 0; i < P.length; i += 3) { x += P[i]; y += P[i+1]; z += P[i+2]; }
+    anchors[r].t.set(x / n, y / n, z / n); anchors[r].on = em[j] > 0.5; });
   morph(dur);
   renderUI(c, ord, have, name);
 }
@@ -288,6 +418,8 @@ function renderUI(c, ord, have, name) {
   $("est").textContent = nb.est.toFixed(2);
   $("mins").textContent = have.reduce((s, x) => s + MIN[x], 0) + " of 18 min";
   $("gad").textContent = have.includes("t1ce") ? "yes" : "no";
+  const last = have[have.length - 1], si = SEQINFO[last];
+  $("seqinfo").innerHTML = `<b>Just acquired: ${NAME[last]}</b><br>${si[0]}. ${si[1]}`;
   const stop = S.order === "learned" ? c.orders[S.purpose].t1.stop : 0;
   $("steps").innerHTML = ord.map((s, i) => `<div class="st${i < S.step ? " on" : ""}${i + 1 === stop ? " stop" : ""}"><span class="dot"></span>${NAME[s]}<small>${MIN[s]} min${s === "t1ce" ? " · contrast" : ""}</small></div>`).join("");
   let note = "";
@@ -301,7 +433,45 @@ function renderUI(c, ord, have, name) {
 $("next").onclick = () => { if (S.step < 4) { S.step++; showStep(1.6); } };
 $("reset").onclick = () => { S.step = 1; showStep(1.2); };
 $("truth").onchange = e => { if (truth) truth.pts.visible = e.target.checked; };
-addEventListener("keydown", e => { if (e.key === "ArrowRight" || e.key === " ") { e.preventDefault(); $("next").click(); } if (e.key === "ArrowLeft") $("reset").click(); });
+addEventListener("keydown", e => { if (!$("intro").hidden || about.classList.contains("open")) return; if (e.key === "ArrowRight" || e.key === " ") { e.preventDefault(); $("next").click(); } if (e.key === "ArrowLeft") $("reset").click(); });
+
+// ---- labels projected from 3D ----
+const lay = $("labels"), svg = $("leaders"), tags = {};
+for (const r of REG) { const d = document.createElement("div"); d.className = "tag"; d.innerHTML = `${RLABEL[r][0]}<small>${RLABEL[r][1]}</small>`; lay.appendChild(d); tags[r] = d; }
+for (const k of ["Anterior", "Posterior", "Superior"]) { const d = document.createElement("div"); d.className = "tag anat"; d.textContent = k; lay.appendChild(d); tags[k] = d; }
+const v3 = new THREE.Vector3();
+function scr(p) { v3.copy(p).applyMatrix4(group.matrixWorld).project(camera); const R = stage.getBoundingClientRect();
+  return [R.left + (v3.x + 1) / 2 * R.width, R.top + (1 - v3.y) / 2 * R.height, v3.z < 1 && v3.z > -1, R]; }
+function drawLabels() {
+  const on = $("lbl").checked && S.data; let lines = "";
+  for (const r of REG) {
+    const a = anchors[r], tg = tags[r];
+    if (!on || !a.on) { tg.style.opacity = 0; continue; }
+    if (!a.init) { a.d.copy(a.t); a.init = true; } else a.d.lerp(a.t, 0.06);
+    const [x, y, ok, R] = scr(a.d); if (!ok) { tg.style.opacity = 0; continue; }
+    let [ox, oy] = OFF[r]; const w = tg.offsetWidth, sm = R.width < 600 ? 0.45 : 1; ox *= sm; oy *= sm;
+    if (x + ox + w > R.right - 8) ox = -ox - w;
+    const lx = Math.max(R.left + 4, Math.min(x + ox, R.right - w - 4)), ly = Math.max(R.top + 10, Math.min(y + oy, R.bottom - 16)), ex = lx > x ? lx - 6 : lx + w + 6;
+    tg.style.opacity = 1; tg.style.transform = `translate(${lx}px, ${ly - 10}px)`;
+    lines += `<polyline points="${x},${y} ${ex},${ly} ${lx > x ? lx - 2 : lx + w + 2},${ly}" fill="none" stroke="rgba(244,182,204,.55)" stroke-width="1"/><circle cx="${x}" cy="${y}" r="2.5" fill="#f4b6cc"/>`;
+  }
+  for (const k of ["Anterior", "Posterior", "Superior"]) {
+    const tg = tags[k]; if (!on || !anat[k]) { tg.style.opacity = 0; continue; }
+    const [x, y, ok] = scr(anat[k]); tg.style.opacity = ok ? 0.8 : 0; tg.style.left = x + "px"; tg.style.top = y + "px";
+  }
+  svg.innerHTML = lines;
+}
+$("lbl").onchange = drawLabels;
+
+// ---- intro and about ----
+$("seqdl").innerHTML = SEQS.map(k => `<dt>${NAME[k]} · ${SEQINFO[k][0]}</dt><dd>${SEQINFO[k][1]}</dd>`).join("");
+const about = $("about");
+const openAbout = () => { $("intro").hidden = true; about.classList.add("open"); about.focus(); };
+const closeAbout = () => about.classList.remove("open");
+$("aboutbtn").onclick = openAbout; $("introabout").onclick = openAbout; $("closeabout").onclick = closeAbout;
+$("begin").onclick = () => { $("intro").hidden = true; try { localStorage.setItem("wsn-seen", "1"); } catch (e) {} };
+addEventListener("keydown", e => { if (e.key === "Escape") { closeAbout(); $("intro").hidden = true; } });
+let seen = false; try { seen = localStorage.getItem("wsn-seen") === "1"; } catch (e) {}
 
 function resize() {
   const w = stage.clientWidth, h = stage.clientHeight;
@@ -317,7 +487,7 @@ renderer.setAnimationLoop(() => {
   if (morphT0 >= 0) { t = Math.min((performance.now() - morphT0) / (morphDur * 1000), 1); if (t >= 1) morphT0 = -1; }
   for (const c of clouds()) { c.m.uniforms.time.value = time; if (c !== truth) c.m.uniforms.t.value = t; }
   if (brain) brain.pts.scale.setScalar(1 + Math.sin(time * 0.9) * 0.006);
-  controls.update(); renderer.render(scene, camera);
+  controls.update(); renderer.render(scene, camera); drawLabels();
 });
 
 // ---- load with progress ----
@@ -330,6 +500,7 @@ renderer.setAnimationLoop(() => {
   S.data = JSON.parse(new TextDecoder().decode(buf));
   $("load").classList.add("gone");
   controlsUI(); buildCase(true);
+  if (!seen) $("intro").hidden = false;
 })().catch(e => { $("load").textContent = "Could not load the scan data."; console.error(e); });
 }
 </script>
