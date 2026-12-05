@@ -124,16 +124,17 @@ def fig3():
             if q.empty:
                 continue
             per = q.groupby("subject")[[f"dice_{k}" for k in range(1, 5)]].mean()
-            mu = per.mean().values; ci = np.array([boot(per[c]) for c in per.columns])
+            mu = per.mean().values
             col, name = POL[pol]
             ls = "--" if pol == "oracle" else "-"
-            ax.plot(range(1, 5), mu, ls, color=col, marker="o", ms=3, label=name, zorder=3 if pol == "purpose-order" else 2)
-            ax.fill_between(range(1, 5), ci[:, 0], ci[:, 1], color=col, alpha=0.15, lw=0)
+            ax.plot(range(1, 5), mu, ls, color=col, marker="o", ms=3.5, label=name,
+                    lw=2.0 if pol == "purpose-order" else 1.3, zorder=3 if pol == "purpose-order" else 2)
         ax.set_title(PNAME[purpose]); ax.set_xticks(range(1, 5)); ax.set_xlabel("Sequences acquired")
         ax.grid(axis="y", color=GRID, lw=0.5); panel_letter(ax, "abc"[i])
-    axs[0].set_ylabel("Dice of purpose region")
-    axs[0].legend(frameon=False, loc="lower right")
-    fig.tight_layout(w_pad=1.5); save(fig, "fig3_policies")
+    axs[0].set_ylabel("Mean Dice of purpose region")
+    h, l = axs[0].get_legend_handles_labels()
+    fig.legend(h, l, frameon=False, ncol=5, loc="lower center", bbox_to_anchor=(0.5, -0.06))
+    fig.tight_layout(w_pad=1.5, rect=(0, 0.06, 1, 1)); save(fig, "fig3_policies")
 
 
 def fig4():
@@ -162,6 +163,8 @@ def fig4():
 
 def fig5():
     t = pd.read_csv(need(f"tradeoff_{a.split}.csv"))
+    opf = find("adaptive/operating_points.csv")
+    op = pd.read_csv(opf) if opf else None
     fig, axs = plt.subplots(1, 3, figsize=(DOUBLE, 2.4))
     for i, (purpose, ax) in enumerate(zip(PURPOSE, axs)):
         for pol in ["population", "confidence", "adaptive", "oracle-stop"]:
@@ -175,10 +178,22 @@ def fig5():
             col, name = POL[pol]
             ax.plot(f.minutes, f.dice, "--" if pol == "oracle-stop" else "-", color=col, marker="o", ms=2.5,
                     label=name, drawstyle="steps-post")
+        if op is not None:
+            for pol in ["population", "adaptive"]:
+                r = op[(op.purpose == purpose) & (op.policy == pol)]
+                if len(r):
+                    ax.plot(r.minutes, 1 - 0 * r.minutes, alpha=0)  # keep limits
+                    d = t[(t.policy == pol) & (t.purpose == purpose) & (t.thr == r.thr.iloc[0])].dice
+                    if len(d):
+                        ax.plot(r.minutes.iloc[0], d.iloc[0], "*", ms=11, color=POL[pol][0],
+                                markeredgecolor="white", markeredgewidth=0.6, zorder=5)
         ax.set_title(PNAME[purpose]); ax.set_xlabel("Mean scan time (min)")
         ax.grid(color=GRID, lw=0.5); panel_letter(ax, "abc"[i])
-    axs[0].set_ylabel("Mean Dice"); axs[0].legend(frameon=False, loc="lower right")
-    fig.tight_layout(w_pad=1.5); save(fig, "fig5_tradeoff")
+    axs[0].set_ylabel("Mean Dice")
+    h, l = axs[0].get_legend_handles_labels()
+    h.append(plt.Line2D([], [], marker="*", ls="", color="#555555", ms=9)); l.append("Chosen on validation")
+    fig.legend(h, l, frameon=False, ncol=5, loc="lower center", bbox_to_anchor=(0.5, -0.06))
+    fig.tight_layout(w_pad=1.5, rect=(0, 0.06, 1, 1)); save(fig, "fig5_tradeoff")
 
 
 def fig6():
@@ -191,14 +206,16 @@ def fig6():
         q = f[f.region == reg]
         for n in range(1, 5):
             s = q[q.n_seq == n]
-            ax.scatter(s.sample_dice, s.true_dice, s=3, alpha=0.35, color=cols[n - 1], lw=0, label=f"{n} seq")
+            ax.scatter(np.clip(1 - s.sample_dice, 1e-4, 1), s.true_dice, s=4, alpha=0.45, color=cols[n - 1],
+                       lw=0, label=f"{n} seq")
         rho = q.sample_dice.rank().corr(q.true_dice.rank())
-        ax.plot([0, 1], [0, 1], color=INK, lw=0.6, ls=":")
-        ax.set_xlim(0, 1.01); ax.set_ylim(0, 1.01); ax.set_aspect("equal")
-        ax.set_xlabel("Agreement between passes (no labels)"); ax.set_ylabel(f"True Dice, {reg}")
-        ax.text(0.04, 0.93, f"Spearman ρ = {rho:.2f}", transform=ax.transAxes)
+        ax.set_xscale("log"); ax.set_xlim(1e-4, 1); ax.set_ylim(-0.02, 1.02)
+        ax.set_xlabel("Disagreement between passes\n(1 − agreement, no labels)"); ax.set_ylabel(f"True Dice, {reg}")
+        ax.text(0.04, 0.06, f"Spearman ρ = {rho:.2f}", transform=ax.transAxes)
+        ax.grid(color=GRID, lw=0.5)
         panel_letter(ax, "ab"[k])
     axs[0].legend(frameon=False, loc="lower right", markerscale=3, handletextpad=0.1)
+    axs[0].legend(frameon=False, loc="upper right", markerscale=3, handletextpad=0.1)
     ax = axs[2]
     for n in range(1, 5):
         g = c[(c.n_seq == n) & (c.n > 0)].groupby("bin")[["n"]].sum()
@@ -206,7 +223,8 @@ def fig6():
         g["y"] = c[(c.n_seq == n) & (c.n > 0)].assign(w=lambda d: d.n * d.frac_pos).groupby("bin").w.sum() / g.n
         ax.plot(g.p, g.y, marker="o", ms=2.5, color=cols[n - 1], label=f"{n} seq")
     ax.plot([0, 1], [0, 1], color=INK, lw=0.6, ls=":")
-    ax.set_aspect("equal"); ax.set_xlabel("Predicted probability"); ax.set_ylabel("Observed frequency")
+    ax.set_xlabel("Predicted probability"); ax.set_ylabel("Observed frequency")
+    ax.legend(frameon=False, loc="upper left")
     ax.set_title("Voxel reliability"); panel_letter(ax, "c")
     fig.tight_layout(w_pad=1.2); save(fig, "fig6_calibration")
 
