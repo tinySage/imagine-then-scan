@@ -27,6 +27,10 @@ Data: [OpenNeuro ds007045](https://openneuro.org/datasets/ds007045), 363 preoper
 - **Label-free adaptive stopping shortens scans.** Surgery exams are 2.1 min shorter (95% CI 1.5–2.7) at unchanged accuracy, and follow-up exams 3.1 min shorter (95% CI 2.5–3.7).
 - **Radiotherapy can usually skip gadolinium.** About 75% of radiotherapy exams can omit contrast within 0.02 Dice of the full exam. Surgery and follow-up cannot.
 
+## Interactive viewer
+
+`viewer/` holds **Which Scan Next?**, a three.js particle viewer of real test patients: the tumour particles morph as each sequence is acquired, and uncertain particles shimmer. Data comes from `scripts/11_export_3d.py`. Run locally with `python -m http.server` inside `viewer/`.
+
 ## Pipeline
 
 ```
@@ -49,6 +53,8 @@ OpenNeuro NIfTI ──00──► brain-cropped, z-scored cache + splits
 | `06_uncertainty.py` | Uncertainty features, calibration | GPU | ~2 h |
 | `07_gain_predictor.py` | Adaptive stopping, val-tuned, test-reported | CPU | 2 min |
 | `08_figures.py` | Figures 2–8 | CPU | 1 min |
+| `09_compare_models.py` | SegResNet vs U-Net robustness | CPU | 1 min |
+| `11_export_3d.py` | Particle data for the 3D viewer | CPU | 1 min |
 
 ## Running on Kaggle
 
