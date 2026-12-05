@@ -149,8 +149,12 @@ for sub in cases:
     mp = np.load(f"{mdir}/{sub}.npz")
     prob, ent = mp["prob"] / 255.0, mp["entropy"] / 255.0          # (15, 3, X/2, Y/2, Z/2)
 
-    def full(v):                                                    # half-res -> full-res grid
-        return np.repeat(np.repeat(np.repeat(v, 2, 0), 2, 1), 2, 2)[: lab.shape[0], : lab.shape[1], : lab.shape[2]]
+    def full(v):                                                    # (..., X/2, Y/2, Z/2) -> (..., X, Y, Z)
+        u = np.repeat(np.repeat(np.repeat(v, 2, -3), 2, -2), 2, -1)
+        out = np.zeros(v.shape[:-3] + lab.shape, u.dtype)
+        sx, sy, sz = (min(a_, b_) for a_, b_ in zip(u.shape[-3:], lab.shape))
+        out[..., :sx, :sy, :sz] = u[..., :sx, :sy, :sz]
+        return out
 
     case = {"id": sub, "brain": b64(norm(surface(brain, a.brain_pts))), "subsets": {}, "numbers": {}, "orders": {}}
     t = {"oedema": np.isin(lab, (2,)), "core": np.isin(lab, (1,)), "enhancing": lab == 3}
